@@ -1,0 +1,13 @@
+/layerchain
+/network-stack-engine
+/a.out
+/build/
+/cmake-build-*/
+*.o
+*.obj
+*.exe
+*.pdb
+*.dSYM/
+/.vs/
+/.idea/
+__pycache__/

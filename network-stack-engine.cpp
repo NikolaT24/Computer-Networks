@@ -1,9 +1,16 @@
-#include <iostream>
-#include <vector>
-#include <memory>
-#include <string>
+#include <algorithm>
 #include <bitset>
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using std::uint8_t;
 
 class ByteBuffer {
 private:
@@ -22,8 +29,19 @@ public:
         return buffer;
     }
 
-    void removePrefix(size_t size) {
-        buffer.erase(buffer.begin(), buffer.begin() + size);
+    void removePrefix(std::size_t size) {
+        if (size > buffer.size()) {
+            throw std::out_of_range("Truncated packet");
+        }
+        buffer.erase(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size));
+    }
+
+    void removeHeader(const std::vector<uint8_t>& header) {
+        if (header.size() > buffer.size() ||
+            !std::equal(header.begin(), header.end(), buffer.begin())) {
+            throw std::invalid_argument("Missing or incorrect header");
+        }
+        removePrefix(header.size());
     }
 };
 
@@ -31,7 +49,7 @@ namespace Debug {
     void printHex(const ByteBuffer& buf) {
         for (auto b : buf.data()) {
             std::cout << std::hex << std::setw(2)
-                      << std::setfill('0') << (int)b << " ";
+                      << std::setfill('0') << static_cast<int>(b) << " ";
         }
         std::cout << std::dec << "\n";
     }
@@ -82,9 +100,9 @@ public:
     }
 
     void decapsulate(ByteBuffer& buffer) const override {
-        buffer.removePrefix(14);
-        std::cout << "[Ethernet Decapsulation]\n";
         if (next) next->decapsulate(buffer);
+        buffer.removeHeader(serialize());
+        std::cout << "[Ethernet Decapsulation]\n";
     }
 };
 
@@ -101,9 +119,9 @@ public:
     }
 
     void decapsulate(ByteBuffer& buffer) const override {
-        buffer.removePrefix(3);
-        std::cout << "[IP Decapsulation]\n";
         if (next) next->decapsulate(buffer);
+        buffer.removeHeader(serialize());
+        std::cout << "[IP Decapsulation]\n";
     }
 };
 
@@ -120,9 +138,9 @@ public:
     }
 
     void decapsulate(ByteBuffer& buffer) const override {
-        buffer.removePrefix(4);
-        std::cout << "[TCP Decapsulation]\n";
         if (next) next->decapsulate(buffer);
+        buffer.removeHeader(serialize());
+        std::cout << "[TCP Decapsulation]\n";
     }
 };
 
@@ -134,15 +152,15 @@ public:
     }
 
     void encapsulate(ByteBuffer& buffer) const override {
-        auto data = serialize();
-        buffer.prepend(data);
+        buffer.prepend(serialize());
         std::cout << "[HTTP Encapsulation]\n";
         if (next) next->encapsulate(buffer);
     }
 
     void decapsulate(ByteBuffer& buffer) const override {
-        std::cout << "[HTTP Decapsulation]\n";
         if (next) next->decapsulate(buffer);
+        buffer.removeHeader(serialize());
+        std::cout << "[HTTP Decapsulation]\n";
     }
 };
 
@@ -160,28 +178,37 @@ public:
     }
 
     void decapsulate(ByteBuffer& buffer) const override {
+        // The last header prepended is the first one removed on the way back.
+        if (next) next->decapsulate(buffer);
         std::string result(buffer.data().begin(), buffer.data().end());
         std::cout << "[Payload Extracted]: " << result << "\n";
     }
 };
 
-int main() {
-    std::string input;
-    std::cout << "Enter message: ";
-    std::getline(std::cin, input);
-
-    ByteBuffer buffer;
-
+std::unique_ptr<ApplicationLayer> makeStack(const std::string& input) {
     auto app = std::make_unique<ApplicationLayer>(input);
     auto http = std::make_unique<HTTPLayer>();
     auto tcp = std::make_unique<TCPLayer>();
     auto ip = std::make_unique<IPLayer>();
     auto eth = std::make_unique<EthernetLayer>();
 
+    ip->setNext(std::move(eth));
+    tcp->setNext(std::move(ip));
+    http->setNext(std::move(tcp));
     app->setNext(std::move(http));
-    app->next->setNext(std::move(tcp));
-    app->next->next->setNext(std::move(ip));
-    app->next->next->next->setNext(std::move(eth));
+    return app;
+}
+
+int main() {
+    std::string input;
+    std::cout << "Enter message: ";
+    if (!std::getline(std::cin, input)) {
+        std::cerr << "Expected a line of input.\n";
+        return 1;
+    }
+
+    ByteBuffer buffer;
+    auto app = makeStack(input);
 
     std::cout << "\n--- Encapsulation ---\n";
     app->encapsulate(buffer);
@@ -193,7 +220,7 @@ int main() {
     Debug::printBits(buffer);
 
     std::cout << "\n--- Decapsulation ---\n";
-    eth->decapsulate(buffer);
+    app->decapsulate(buffer);
 
     return 0;
 }
