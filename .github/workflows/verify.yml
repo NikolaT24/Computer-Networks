@@ -1,0 +1,13 @@
+name: Test packet round trips
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: c++ -std=c++17 -Wall -Wextra -Wpedantic network-stack-engine.cpp -o layerchain
+      - run: python3 check.py ./layerchain
