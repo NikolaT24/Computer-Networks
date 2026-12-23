@@ -15,22 +15,50 @@ class RoundTrip(unittest.TestCase):
         return subprocess.run([PROGRAM], input=data, capture_output=True, timeout=5)
 
     def test_round_trip(self):
-        for message in (b"", b"Hi", b"  two words  ", "Grüße".encode(), b"a\x00b\xff"):
-            with self.subTest(message=message):
-                result = self.run_demo(message + b"\n")
+        # Windows text streams translate CRLF and treat Ctrl-Z as end-of-file.
+        windows = sys.platform == "win32"
+        line_break = b"\r\n" if windows else b"\n"
+        alphabet = bytes(range(256)).replace(b"\n", b"")
+        if windows:
+            alphabet = alphabet.replace(b"\x1a", b"")
+
+        for message, ending in (
+            (b"", b"\n"),
+            (b"Hi", b"\n"),
+            (b"  two words  ", b"\n"),
+            ("Grüße".encode(), b"\n"),
+            (b"a\x00b\xff", b"\n"),
+            (alphabet, b"\n"),
+            (b"first\rline", b"\nignored\n"),
+            (b"first" if windows else b"first\r", line_break),
+            (b"until EOF\x00\xff", b""),
+        ):
+            with self.subTest(message=message, ending=ending):
+                result = self.run_demo(message + ending)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                lines = result.stdout.splitlines()
+                # splitlines() also treats a carriage return in the payload as a delimiter.
+                lines = result.stdout.split(line_break)
+                start = lines.index(b"--- Encapsulation ---") + 1
+                self.assertEqual(lines[start:start + 5], [
+                    b"[Application Data]",
+                    b"[HTTP Encapsulation]",
+                    b"[TCP Encapsulation]",
+                    b"[IP Encapsulation]",
+                    b"[Ethernet Encapsulation]",
+                ])
                 packet = HEADERS + message
                 hex_line = lines[lines.index(b"Final Packet (HEX):") + 1]
                 bit_line = lines[lines.index(b"Final Packet (BITS):") + 1]
                 self.assertEqual(bytes.fromhex(hex_line.decode("ascii")), packet)
                 self.assertEqual(bit_line.split(), [f"{byte:08b}".encode() for byte in packet])
-                self.assertEqual(lines[-5:], [
+                self.assertEqual(lines[-7:], [
+                    b"--- Decapsulation ---",
                     b"[Ethernet Decapsulation]",
                     b"[IP Decapsulation]",
                     b"[TCP Decapsulation]",
                     b"[HTTP Decapsulation]",
                     b"[Payload Extracted]: " + message,
+                    b"",
                 ])
 
     def test_missing_input(self):

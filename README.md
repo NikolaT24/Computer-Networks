@@ -43,4 +43,6 @@ After compiling, run [the Python standard-library checks](check.py).
 python3 check.py ./layerchain
 ```
 
-The tests compare both byte displays, layer order and the recovered payload for five inputs, including UTF-8 text and embedded zero bytes. An empty line is a valid message. End-of-file before any input returns a nonzero exit code.
+The tests verify both byte displays, the layer order in each direction and the exact recovered payload. Cases include UTF-8 text and a message containing every byte except line feed (LF) on Linux. On Windows the test also omits Ctrl-Z, which can signal end-of-file in text mode.
+
+On Linux, the first LF ends the message. A preceding carriage return stays in the payload, and the program ignores later lines. An empty line is valid. End-of-file after a partial line completes that message. End-of-file before any input returns a nonzero exit code.
